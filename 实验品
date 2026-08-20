@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>绿茵射门</title>
+  <style>
+    :root { color-scheme: dark; font-family: system-ui, "Microsoft YaHei", sans-serif; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: radial-gradient(circle at 50% 0%, #24435d, #0b1420 68%); color: #f4f7f9; }
+    main { width: min(920px, calc(100% - 24px)); padding: 18px 0 26px; }
+    header { display:flex; justify-content:space-between; align-items:center; gap:16px; margin-bottom:12px; }
+    h1 { margin:0; font-size:clamp(1.25rem, 3vw, 2rem); letter-spacing:.04em; }
+    .scoreboard { display:flex; gap:12px; align-items:center; font-weight:800; font-variant-numeric:tabular-nums; }
+    .score { background:#f4c542; color:#142014; border-radius:999px; padding:7px 15px; font-size:1.15rem; }
+    .time { background:#172634; border:1px solid #355169; border-radius:999px; padding:6px 12px; }
+    .game-wrap { position:relative; overflow:hidden; border-radius:18px; box-shadow:0 22px 54px #0009; background:#1a8a43; }
+    canvas { display:block; width:100%; aspect-ratio: 16 / 10; touch-action:none; }
+    .overlay { position:absolute; inset:0; display:grid; place-items:center; text-align:center; background:#06130a99; padding:22px; transition:opacity .2s; }
+    .overlay.hidden { opacity:0; pointer-events:none; }
+    .panel { max-width:450px; background:#10271c; border:1px solid #70d58b; border-radius:18px; padding:24px; box-shadow:0 8px 24px #0006; }
+    .panel h2 { margin:0 0 10px; color:#f4c542; }
+    .panel p { margin:7px 0 18px; line-height:1.55; color:#d8eadb; }
+    button { cursor:pointer; border:0; border-radius:999px; background:#f4c542; color:#122114; padding:11px 22px; font-weight:800; font-size:1rem; }
+    button:hover { filter:brightness(1.08); transform:translateY(-1px); }
+    .hint { margin:12px 4px 0; color:#bbd2c1; text-align:center; font-size:.93rem; }
+    kbd { padding:2px 6px; border:1px solid #718b7a; border-bottom-width:3px; border-radius:5px; font-family:inherit; color:#fff; }
+    @media (max-width:520px) { header { align-items:flex-start; } .scoreboard { gap:6px; flex-wrap:wrap; justify-content:flex-end; } .score { padding:6px 10px; } }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>⚽ 绿茵射门</h1>
+      <div class="scoreboard"><span class="score">进球 <span id="score">0</span></span><span class="time">剩余 <span id="time">60</span>s</span></div>
+    </header>
+    <div class="game-wrap">
+      <canvas id="game" width="960" height="600" aria-label="足球游戏画面"></canvas>
+      <div class="overlay" id="overlay">
+        <div class="panel"><h2 id="title">绿茵射门</h2><p id="message">带球突破，避开后卫和守门员，尽可能多地射门得分！<br>移动端也可以在球场上拖动控制球员。</p><button id="start">开始比赛</button></div>
+      </div>
+    </div>
+    <p class="hint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / 方向键移动　<kbd>空格</kbd> 射门　靠近足球即可带球</p>
+  </main>
+  <script>
+  (() => {
+    const c = document.getElementById('game'), x = c.getContext('2d');
+    const scoreEl = document.getElementById('score'), timeEl = document.getElementById('time');
+    const overlay = document.getElementById('overlay'), title = document.getElementById('title'), message = document.getElementById('message'), start = document.getElementById('start');
+    const W=c.width,H=c.height, goal={x:305,y:18,w:350,h:44};
+    const keys=new Set(); let playing=false,last=0,remaining=60,score=0,flash=0;
+    const player={x:480,y:490,r:18,dx:0,dy:0}; const ball={x:480,y:450,r:11,vx:0,vy:0};
+    let keeper, defenders, touch=null;
+    const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+    function resetRound(){ player.x=480;player.y=490;player.dx=player.dy=0; ball.x=480;ball.y=450;ball.vx=ball.vy=0; keeper={x:480,y:87,r:21,dir:1}; defenders=[{x:300,y:280,r:19,phase:0},{x:660,y:350,r:19,phase:2.5}]; }
+    function begin(){ score=0;remaining=60;scoreEl.textContent=score;timeEl.textContent=remaining;resetRound();playing=true;overlay.classList.add('hidden');last=performance.now();requestAnimationFrame(loop); }
+    function end(){ playing=false;title.textContent='时间到！';message.innerHTML=`你本场射入了 <strong>${score}</strong> 球。再来一场，挑战更高纪录！`;start.textContent='再玩一次';overlay.classList.remove('hidden'); }
+    start.addEventListener('click',begin);
+    addEventListener('keydown',e=>{if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' ','w','a','s','d','W','A','S','D'].includes(e.key)){e.preventDefault();keys.add(e.key);if(e.key===' '&&playing)shoot();}});
+    addEventListener('keyup',e=>keys.delete(e.key));
+    c.addEventListener('pointerdown',e=>{touch=point(e);c.setPointerCapture(e.pointerId);}); c.addEventListener('pointermove',e=>{if(touch)touch=point(e);}); c.addEventListener('pointerup',()=>touch=null);
+    function point(e){const r=c.getBoundingClientRect();return{x:(e.clientX-r.left)*W/r.width,y:(e.clientY-r.top)*H/r.height};}
+    function shoot(){ const d=Math.hypot(ball.x-player.x,ball.y-player.y); if(d<48){let dx=ball.x-player.x,dy=ball.y-player.y; if(Math.hypot(dx,dy)<2){dx=0;dy=-1;} const n=Math.hypot(dx,dy);ball.vx=dx/n*520;ball.vy=dy/n*520;} }
+    function update(dt){
+      remaining-=dt; timeEl.textContent=Math.max(0,Math.ceil(remaining)); if(remaining<=0){end();return;}
+      let ax=(keys.has('ArrowRight')||keys.has('d')||keys.has('D'))-(keys.has('ArrowLeft')||keys.has('a')||keys.has('A'));let ay=(keys.has('ArrowDown')||keys.has('s')||keys.has('S'))-(keys.has('ArrowUp')||keys.has('w')||keys.has('W'));
+      if(touch){ax=touch.x-player.x;ay=touch.y-player.y;const m=Math.hypot(ax,ay);if(m>8){ax/=m;ay/=m;}else ax=ay=0;}
+      const m=Math.hypot(ax,ay)||1;player.dx=ax/m*255;player.dy=ay/m*255;player.x=clamp(player.x+player.dx*dt,25,W-25);player.y=clamp(player.y+player.dy*dt,85,H-25);
+      keeper.x+=keeper.dir*155*dt;if(keeper.x<goal.x+25||keeper.x>goal.x+goal.w-25)keeper.dir*=-1;
+      defenders.forEach((d,i)=>{d.phase+=dt*(1.5+i*.3);d.x=480+Math.sin(d.phase)* (i?245:195); d.y=(i?330:255)+Math.cos(d.phase*1.6)*42;});
+      const dist=Math.hypot(ball.x-player.x,ball.y-player.y); if(dist<42 && Math.hypot(ball.vx,ball.vy)<140){ball.vx+=(player.x-ball.x)*7;ball.vy+=(player.y-ball.y)*7;}
+      ball.x+=ball.vx*dt;ball.y+=ball.vy*dt;ball.vx*=Math.pow(.18,dt);ball.vy*=Math.pow(.18,dt); ball.x=clamp(ball.x,ball.r,W-ball.r);ball.y=clamp(ball.y,ball.r,H-ball.r);
+      for(const o of [keeper,...defenders]){const dx=ball.x-o.x,dy=ball.y-o.y,di=Math.hypot(dx,dy);if(di<ball.r+o.r){ball.vx=dx/(di||1)*250;ball.vy=dy/(di||1)*250;}}
+      if(ball.y<68){if(ball.x>goal.x&&ball.x<goal.x+goal.w){score++;scoreEl.textContent=score;flash=.7;resetRound();}else {ball.y=75;ball.vy=Math.abs(ball.vy)*.45;}}
+      flash=Math.max(0,flash-dt);
+    }
+    function circle(px,py,r,fill,stroke){x.beginPath();x.arc(px,py,r,0,Math.PI*2);x.fillStyle=fill;x.fill();if(stroke){x.strokeStyle=stroke;x.lineWidth=3;x.stroke();}}
+    function draw(){
+      x.clearRect(0,0,W,H); x.fillStyle='#238b43';x.fillRect(0,0,W,H); for(let i=0;i<10;i++){x.fillStyle=i%2?'#21823f':'#278e46';x.fillRect(0,i*60,W,60);} x.strokeStyle='#e7f5dc';x.lineWidth=4;x.strokeRect(24,24,W-48,H-48);x.beginPath();x.arc(W/2,H/2,74,0,7);x.stroke();x.beginPath();x.moveTo(24,H/2);x.lineTo(W-24,H/2);x.stroke();
+      x.strokeRect(goal.x,20,goal.w,45); x.fillStyle='#eaf3e880';x.fillRect(goal.x,20,goal.w,45);
+      x.beginPath();x.arc(W/2,67,100,0,Math.PI);x.stroke();
+      defenders.forEach(d=>{circle(d.x,d.y,d.r,'#e9e8ee','#1c2741');circle(d.x,d.y-7,7,'#f4c9a4');});
+      circle(keeper.x,keeper.y,keeper.r,'#f4b323','#694713');circle(keeper.x,keeper.y-8,7,'#f4c9a4');
+      circle(player.x,player.y,player.r,'#2879d0','#0c315a');circle(player.x,player.y-7,7,'#f4c9a4');
+      circle(ball.x,ball.y,ball.r,'#fff','#253243');x.fillStyle='#253243';x.beginPath();x.arc(ball.x,ball.y,4,0,7);x.fill();
+      if(flash){x.fillStyle=`rgba(255,213,55,${flash*.6})`;x.fillRect(0,0,W,H);x.fillStyle='#fff';x.font='bold 52px system-ui';x.textAlign='center';x.fillText('进球！',W/2,H/2);}
+    }
+    function loop(now){if(!playing)return;const dt=Math.min(.035,(now-last)/1000);last=now;update(dt);draw();if(playing)requestAnimationFrame(loop);}
+    resetRound();
+    draw();
+  })();
+  </script>
+</body>
+</html>
